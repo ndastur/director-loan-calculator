@@ -1,0 +1,42 @@
+# Dependencies and build output
+node_modules/
+dist/
+dist-ssr/
+.vite/
+*.local
+
+# Netlify
+.netlify/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Logs and caches
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.log
+.cache/
+coverage/
+*.tsbuildinfo
+
+# Editors and OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# Real financial data: never commit it (the repo is going public).
+# Backups made with the Backup button are named dla-<company>-<date>.json.
+dla-*.json
+# Xero and other spreadsheet exports; only the synthetic test fixture is tracked.
+*.xlsx
+*.xls
+*.csv
+!test/fixtures/*.xlsx

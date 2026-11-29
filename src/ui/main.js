@@ -1,0 +1,521 @@
+import '../style.css';
+import { computeDirector, TYPES, STRATEGIES } from '../engine/engine.js';
+import { formatPence, toPence, formatBp } from '../engine/money.js';
+import { formatDay, todayIso, toDay, daysInMonth } from '../engine/dates.js';
+import { S455_RATES, ORI_RATES, CLASS_1A_RATES } from '../engine/rates.js';
+import { validYearEnd } from '../engine/periods.js';
+import { load, save, newId, defaultState, exampleState } from './state.js';
+import { parseDateInput } from './parseDate.js';
+import { openImportDialog } from './importDialog.js';
+import { openRestoreDialog } from './restoreDialog.js';
+
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+let state = load();
+let editingId = null;
+let draft = blankDraft();
+
+const app = document.getElementById('app');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const money = (p) => formatPence(p);
+const day = (d) => formatDay(d);
+
+function blankDraft() {
+  return { type: 'advance', date: formatDay(toDay(todayIso())), amount: '', note: '', arrangements: false, strategy: 'default', planned: false };
+}
+
+function longDate(iso) {
+  return new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
+// Text box that accepts 1/5/25, 1 May 25, 010525, today, etc. with a live preview of what it understood.
+function dateField({ label, attrs, value, blankText = '', hint = '' }) {
+  const iso = parseDateInput(value);
+  const preview = !String(value).trim() ? blankText : iso ? longDate(iso) : 'Not a date yet';
+  return `<label>${label}<input ${attrs} value="${esc(value)}" inputmode="text" autocomplete="off" spellcheck="false" placeholder="e.g. 1/5/25 or 1 May 25" data-datefield data-blank="${esc(blankText)}">
+    <small class="preview ${String(value).trim() && !iso ? 'bad' : ''}">${esc(preview)}</small>${hint ? `<small>${hint}</small>` : ''}</label>`;
+}
+
+function updatePreview(input) {
+  const out = input.parentElement.querySelector('.preview');
+  if (!out) return;
+  const v = input.value.trim();
+  const iso = parseDateInput(v);
+  out.textContent = !v ? input.dataset.blank : iso ? longDate(iso) : 'Not a date yet';
+  out.classList.toggle('bad', !!v && !iso);
+}
+
+function commit() {
+  save(state);
+  render();
+}
+
+function companyReady() {
+  return validYearEnd(state.company);
+}
+
+// ---------- Rendering ----------
+
+function render() {
+  app.innerHTML = `
+    ${header()}
+    ${setup()}
+    ${companyReady() ? workspace() : `<p class="empty">Set the company year end to begin, or load the example.</p>`}
+    <footer class="foot">
+      <p class="disclaimer"><strong>Not financial, tax, accounting or legal advice.</strong> This is a personal project provided as is, with no warranty. The calculations may be incomplete, out of date or wrong. <strong>Do not rely on it for financial decisions.</strong> Have any figures checked by a qualified accountant or tax adviser before you act on them, file a return, declare a dividend or repay a loan.</p>
+      <p>Based on CTA 2010 s455, s458 and s464C and the ITEPA 2003 beneficial loan rules as understood in November 2026. Data is stored only in this browser.</p>
+    </footer>`;
+}
+
+function header() {
+  return `
+    <header class="top">
+      <div>
+        <h1>Director's loan account calculator</h1>
+        <p class="sub">UK close companies: s455, s458 relief, bed and breakfasting, beneficial loans</p>
+      </div>
+      <div class="actions no-print">
+        <button data-act="bulk" class="primary">Bulk import</button>
+        <button data-act="example">Load example</button>
+        <button data-act="export">Backup</button>
+        <button data-act="restore">Restore</button>
+        <button data-act="print">Print</button>
+        <button data-act="reset" class="danger">Clear all</button>
+      </div>
+    </header>`;
+}
+
+function setup() {
+  const c = state.company;
+  const s = state.settings;
+  const opts = Object.entries(STRATEGIES).map(([k, v]) => `<option value="${k}" ${s.strategy === k ? 'selected' : ''}>${esc(v)}</option>`).join('');
+  return `
+    <section class="card setup">
+      <div class="grid4">
+        <label>Company name<input data-company="name" value="${esc(c.name)}" placeholder="Optional"></label>
+        <label>Year end month<select data-company="yearEndMonth">
+          <option value="">Select</option>
+          ${MONTH_NAMES.map((n, i) => `<option value="${i + 1}" ${Number(c.yearEndMonth) === i + 1 ? 'selected' : ''}>${n}</option>`).join('')}
+        </select></label>
+        <label>Year end day<select data-company="yearEndDay" ${c.yearEndMonth ? '' : 'disabled'}>
+          ${c.yearEndMonth ? Array.from({ length: daysInMonth(2023, Number(c.yearEndMonth)) }, (_, i) => `<option value="${i + 1}" ${Number(c.yearEndDay) === i + 1 ? 'selected' : ''}>${i + 1}</option>`).join('') : '<option>Pick month first</option>'}
+        </select><small>Accounting periods are the 12 months to this date each year</small></label>
+        ${dateField({ label: 'Position as at', attrs: 'data-setting="asAt"', value: s.asAt ? formatDay(toDay(s.asAt)) : '', blankText: 'Today' })}
+      </div>
+      <div class="grid2">
+        <label>Repayment allocation<select data-setting="strategy">${opts}</select>
+          <small>Record the allocation in the ledger or a board minute when each repayment is made.</small></label>
+        <label class="check"><input type="checkbox" data-setting="includePlanned" ${s.includePlanned ? 'checked' : ''}> Include planned transactions</label>
+      </div>
+    </section>`;
+}
+
+function workspace() {
+  const director = state.directors.find((d) => d.id === state.activeDirector) || state.directors[0];
+  const txns = state.transactions.filter((t) => t.directorId === director.id);
+  let result;
+  let error = null;
+  try {
+    result = computeDirector({ company: state.company, settings: state.settings, transactions: txns });
+  } catch (e) {
+    error = e.message;
+  }
+  const tabs = state.directors
+    .map((d) => `<button class="tab ${d.id === director.id ? 'on' : ''}" data-act="director" data-id="${d.id}">${esc(d.name)}</button>`)
+    .join('');
+  return `
+    <nav class="tabs no-print">${tabs}<button class="tab add" data-act="add-director">+ Director</button></nav>
+    <div class="layout">
+      <aside class="card side no-print">
+        <label>Director name<input data-act="rename" value="${esc(director.name)}"></label>
+        ${state.directors.length > 1 ? `<button class="link danger" data-act="remove-director">Remove this director</button>` : ''}
+        <hr>
+        ${form()}
+      </aside>
+      <main class="results">
+        ${error ? `<div class="card err">${esc(error)}</div>` : results(result, txns)}
+      </main>
+    </div>`;
+}
+
+function form() {
+  const t = TYPES[draft.type];
+  const credit = t.sign === -1;
+  const typeOpts = Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${draft.type === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('');
+  const stratOpts = [['default', 'Use default'], ['smart', 'Deadline-aware'], ['expensive', 'Highest rate first'], ['fifo', 'Oldest first']]
+    .map(([k, v]) => `<option value="${k}" ${draft.strategy === k ? 'selected' : ''}>${v}</option>`).join('');
+  return `
+    <form id="txn-form" autocomplete="off">
+      <h2>${editingId ? 'Edit transaction' : 'Add transaction'}</h2>
+      <label>Type<select name="type">${typeOpts}</select></label>
+      <div class="grid2">
+        ${dateField({ label: 'Date', attrs: 'name="date" required', value: draft.date })}
+        <label>Amount (£)<input name="amount" inputmode="decimal" value="${esc(draft.amount)}" placeholder="0.00" required></label>
+      </div>
+      ${t.bnb ? `<label class="check"><input type="checkbox" name="arrangements" ${draft.arrangements ? 'checked' : ''}> Arrangements to redraw existed when repaid
+        <small>Applies the s464C(3) arrangements rule if £15,000+ was outstanding.</small></label>` : ''}
+      ${credit ? `<label>Allocate to loans<select name="strategy">${stratOpts}</select></label>` : ''}
+      <label class="check"><input type="checkbox" name="planned" ${draft.planned ? 'checked' : ''}> Planned (not yet happened)</label>
+      <label>Note<input name="note" value="${esc(draft.note)}" placeholder="Optional"></label>
+      <p class="hint">${hintFor(draft.type)}</p>
+      <div class="row">
+        <button type="submit" class="primary">${editingId ? 'Save' : 'Add'}</button>
+        ${editingId ? '<button type="button" data-act="cancel-edit">Cancel</button>' : ''}
+      </div>
+    </form>`;
+}
+
+function hintFor(type) {
+  return {
+    advance: 'Money taken by the director, or personal costs paid by the company.',
+    repayment: 'Cash repaid by the director. Subject to the bed and breakfasting rules.',
+    expenses: 'Company costs the director paid personally, home office rent, trivial benefits or other amounts credited to the account.',
+    brought_forward: 'Credit balance carried in from before your first entry.',
+    dividend: 'Dividend credited to the account. Use the date it was paid or credited. Outside the bed and breakfasting rules.',
+    salary: 'Net salary or bonus credited to the account after PAYE. Outside the bed and breakfasting rules.',
+    writeoff: 'Loan formally released. Taxed on the director as dividend income; s458 relief for the company.',
+    interest_paid: 'Interest actually paid to the company in the tax year. Reduces the benefit in kind; no effect on the balance.',
+  }[type];
+}
+
+function results(r, txns) {
+  if (!txns.length) {
+    return `<div class="card"><p class="empty">No transactions yet for this director.</p></div>${rates()}`;
+  }
+  return [summary(r), warnings(r), periodsTable(r), reliefTable(r), bikTable(r), ledger(r), rates()].join('');
+}
+
+function summary(r) {
+  const s = r.summary;
+  const next = s.actions[0];
+  const balLabel = s.balance >= 0 ? 'owed by director' : 'owed to director';
+  return `
+    <section class="cards">
+      <div class="card stat"><span>Balance at ${day(r.asAt)}</span><strong>${money(Math.abs(s.balance))}</strong><small>${balLabel}</small></div>
+      <div class="card stat ${next ? 'alert' : ''}"><span>Next s455 deadline</span>
+        ${next ? `<strong>${money(next.amount)}</strong><small>repay by ${day(next.lastDay)} to avoid ${money(next.tax)}</small>` : '<strong>None</strong><small>nothing at risk on current figures</small>'}
+      </div>
+      <div class="card stat"><span>s455 due or paid</span><strong>${money(s.s455Charged)}</strong><small>relief claimable now ${money(s.reliefAvailable)}</small></div>
+      <div class="card stat"><span>s458 relief to come</span><strong>${money(s.reliefPending)}</strong><small>${s.reliefPending ? 'see relief table' : 'none'}</small></div>
+    </section>
+    ${s.actions.length > 1 ? `<section class="card"><h2>Deadlines</h2><ul class="plain">${s.actions.map((a) => `<li>Repay <b>${money(a.amount)}</b> by <b>${day(a.lastDay)}</b> to avoid ${money(a.tax)} s455</li>`).join('')}</ul></section>` : ''}`;
+}
+
+function warnings(r) {
+  if (!r.warnings.length) return '';
+  const order = { error: 0, warning: 1, info: 2 };
+  const items = [...r.warnings].sort((a, b) => order[a.level] - order[b.level]);
+  return `<section class="card"><h2>Points to check</h2><ul class="warnings">${items.map((w) => `<li class="${w.level}">${esc(w.msg)}</li>`).join('')}</ul></section>`;
+}
+
+function periodsTable(r) {
+  const rows = r.periods.filter((p) => p.advanced || p.reliefs.length || (r.asAt >= p.start && r.asAt <= p.end));
+  const status = { open: 'Open', window: '9-month window', charged: 'Past due date' };
+  const body = rows.map((p) => {
+    const projected = p.status !== 'charged' ? ' <em>projected</em>' : '';
+    const bands = p.bands.filter((b) => b.chargeable).map((b) => `${formatBp(b.bp)} on ${money(b.chargeable)}`).join('<br>');
+    const relief = p.reliefs.reduce((a, x) => a + x.tax, 0);
+    return `<tr>
+      <td>${day(p.start)} to ${day(p.end)}${p.splitFromLongPeriod ? ' <em>split</em>' : ''}</td>
+      <td>${day(p.due)}</td>
+      <td><span class="pill ${p.status}">${status[p.status]}</span></td>
+      <td class="n">${money(p.advanced)}</td>
+      <td class="n">${money(p.atEnd)}</td>
+      <td class="n">${money(p.repaidInWindow)}</td>
+      <td class="n">${money(p.chargeable)}</td>
+      <td class="n"><b>${money(p.tax)}</b>${projected}${bands ? `<br><small>${bands}</small>` : ''}</td>
+      <td class="n">${relief ? money(relief) : ''}</td>
+    </tr>`;
+  }).join('');
+  return `<section class="card"><h2>s455 by accounting period</h2>
+    <div class="scroll"><table>
+      <thead><tr><th>Accounting period</th><th>CT due date</th><th>Status</th><th class="n">Loans made</th><th class="n">Outstanding at period end</th><th class="n">Repaid before due date</th><th class="n">Chargeable</th><th class="n">s455</th><th class="n">s458 relief arising</th></tr></thead>
+      <tbody>${body}</tbody></table></div>
+      <p class="hint">Loans made in a period are charged on whatever is still outstanding on the CT due date. A repayment matched to a new loan under the bed and breakfasting rules does not reduce the earlier period's loans.</p>
+    </section>`;
+}
+
+function reliefTable(r) {
+  if (!r.reliefs.length) return '';
+  const body = r.reliefs.map((x) => `<tr>
+    <td>${day(x.loanDay)}</td><td>${day(x.day)}</td><td>${esc(TYPES[x.kind]?.label || 'Matched repayment')}</td>
+    <td class="n">${money(x.amount)}</td><td class="n">${formatBp(x.bp)}</td><td class="n"><b>${money(x.tax)}</b></td><td>${day(x.claimableFrom)}</td></tr>`).join('');
+  return `<section class="card"><h2>s458 relief</h2>
+    <div class="scroll"><table><thead><tr><th>Loan made</th><th>Cleared</th><th>How</th><th class="n">Amount</th><th class="n">Rate</th><th class="n">Relief</th><th>Claimable from</th></tr></thead>
+    <tbody>${body}</tbody></table></div>
+    <p class="hint">Relief is due 9 months and 1 day after the end of the accounting period in which the loan was cleared. Claim it within 4 years of the end of that period.</p></section>`;
+}
+
+function bikTable(r) {
+  const years = r.bik.filter((y) => y.max || y.dividends || y.salary || y.writeoffs || y.interestPaid);
+  if (!years.length) return '';
+  const showWo = years.some((y) => y.writeoffs);
+  const showInt = years.some((y) => y.interestPaid);
+  const body = years.map((y) => `<tr>
+    <td>${y.label}</td>
+    <td class="n">${money(y.max)}</td>
+    <td>${y.beneficial ? '<span class="pill charged">Over £10,000</span>' : 'No'}</td>
+    <td class="n">${formatBp(Math.round(y.avgOriBp))}</td>
+    <td class="n">${y.beneficial ? money(y.average) : ''}${y.beneficial ? `<br><small>${y.months} whole tax months</small>` : ''}</td>
+    <td class="n">${y.beneficial ? money(y.precise) : ''}</td>
+    ${showInt ? `<td class="n">${y.interestPaid ? money(y.interestPaid) : ''}</td>` : ''}
+    <td class="n"><b>${y.beneficial ? money(y.cashAverage) : ''}</b></td>
+    <td class="n">${y.beneficial ? money(y.class1A) : ''}${y.beneficial ? `<br><small>at ${formatBp(y.class1ABp)}</small>` : ''}</td>
+    ${showWo ? `<td class="n">${y.writeoffs ? money(y.writeoffs) : ''}</td>` : ''}
+  </tr>`).join('');
+  return `<section class="card"><h2>Beneficial loan by tax year</h2>
+    <div class="scroll"><table><thead><tr><th>Tax year</th><th class="n">Highest balance</th><th>Benefit?</th><th class="n">Official rate</th><th class="n">Average method</th><th class="n">Precise method</th>${showInt ? '<th class="n">Interest paid</th>' : ''}<th class="n">Cash equivalent (P11D)</th><th class="n">Class 1A</th>${showWo ? '<th class="n">Written off</th>' : ''}</tr></thead>
+    <tbody>${body}</tbody></table></div>
+    <p class="hint">Cash equivalent uses the average method, which is the default. The director can elect the precise method if lower; HMRC can require it if higher.</p></section>`;
+}
+
+function ledger(r) {
+  const alloc = new Map(r.allocations.map((a) => [a.txnId, a]));
+  const body = r.ledger.map((t) => {
+    const a = alloc.get(t.id);
+    const sign = TYPES[t.type].sign;
+    let detail = '';
+    if (a) {
+      const parts = a.parts.map((p) => p.bnb
+        ? `${money(p.amount)} matched to new loan of ${day(p.loanDay)} (${p.bnb})`
+        : `${money(p.amount)} against loan of ${day(p.loanDay)} at ${formatBp(p.bp)}`);
+      if (a.offset) parts.push(`${money(a.offset)} set against credit balance`);
+      if (a.toCredit) parts.push(`${money(a.toCredit)} to credit balance`);
+      detail = parts.join('<br>');
+    }
+    const flags = [t.planned ? '<span class="pill open">Planned</span>' : '', t.arrangements ? '<span class="pill window">Arrangements</span>' : ''].join(' ');
+    return `<tr class="${t.planned ? 'planned' : ''}">
+      <td>${day(t.day)}</td>
+      <td>${esc(TYPES[t.type].label)} ${flags}${t.note ? `<br><small>${esc(t.note)}</small>` : ''}</td>
+      <td class="n">${sign === 0 ? money(t.amount) : money(sign * t.amount)}</td>
+      <td class="n">${sign === 0 ? '' : money(t.balance)}</td>
+      <td><small>${detail}</small></td>
+      <td class="no-print nowrap"><button class="link" data-act="edit" data-id="${t.id}">Edit</button> <button class="link danger" data-act="delete" data-id="${t.id}">Delete</button></td>
+    </tr>`;
+  }).join('');
+  return `<section class="card"><h2>Ledger and allocation</h2>
+    <div class="scroll"><table><thead><tr><th>Date</th><th>Transaction</th><th class="n">Amount</th><th class="n">Balance</th><th>Allocated to</th><th class="no-print"></th></tr></thead>
+    <tbody>${body}</tbody></table></div>
+    <p class="hint">Positive balance means the director owes the company.</p></section>`;
+}
+
+function rates() {
+  const list = (rows, unit = 'bp') => rows.map((r) => `<li>From ${r.from === '1900-01-01' ? 'earlier years' : day(toDay(r.from))}: ${formatBp(r[unit])}${r.note ? ` <small>(${esc(r.note)})</small>` : ''}</li>`).join('');
+  return `<details class="card no-print"><summary>Rates used</summary>
+    <div class="grid3">
+      <div><h3>s455 (by loan date)</h3><ul class="plain">${list(S455_RATES)}</ul></div>
+      <div><h3>Official rate of interest</h3><ul class="plain">${list(ORI_RATES)}</ul><small>Reviewed quarterly from April 2025. Edit src/engine/rates.js when it changes.</small></div>
+      <div><h3>Class 1A NIC</h3><ul class="plain">${list(CLASS_1A_RATES)}</ul></div>
+    </div></details>`;
+}
+
+// ---------- Events ----------
+
+app.addEventListener('change', (e) => {
+  const el = e.target;
+  if (el.dataset.company) {
+    const key = el.dataset.company;
+    const c = state.company;
+    c[key] = key === 'name' ? el.value : Number(el.value) || '';
+    // Most year ends are month ends, so a new month defaults the day to its last day.
+    if (key === 'yearEndMonth') c.yearEndDay = c.yearEndMonth ? daysInMonth(2023, c.yearEndMonth) : '';
+    return commit();
+  }
+  if (el.dataset.setting === 'asAt') {
+    const v = el.value.trim();
+    const iso = parseDateInput(v);
+    if (v && !iso) return;
+    state.settings.asAt = iso || '';
+    return commit();
+  }
+  if (el.dataset.setting) {
+    state.settings[el.dataset.setting] = el.type === 'checkbox' ? el.checked : el.value;
+    return commit();
+  }
+  if (el.dataset.act === 'rename') {
+    const d = state.directors.find((x) => x.id === state.activeDirector);
+    d.name = el.value.trim() || d.name;
+    return commit();
+  }
+  if (el.form?.id === 'txn-form') {
+    readForm(el.form);
+    if (el.name === 'type') render();
+  }
+});
+
+app.addEventListener('input', (e) => {
+  if (e.target.dataset.datefield !== undefined) updatePreview(e.target);
+  if (e.target.form?.id === 'txn-form') readForm(e.target.form);
+});
+
+// Enter in the "as at" box applies it without needing to tab away.
+app.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.dataset.setting === 'asAt') e.target.blur();
+});
+
+function readForm(f) {
+  draft = {
+    type: f.type.value,
+    date: f.date.value,
+    amount: f.amount.value,
+    note: f.note.value,
+    arrangements: f.arrangements ? f.arrangements.checked : false,
+    strategy: f.strategy ? f.strategy.value : 'default',
+    planned: f.planned.checked,
+  };
+}
+
+app.addEventListener('submit', (e) => {
+  e.preventDefault();
+  readForm(e.target);
+  const date = parseDateInput(draft.date);
+  if (!date) return alertBox('Enter a date, for example 1/5/25 or 1 May 25.');
+  let amount;
+  try {
+    amount = toPence(draft.amount);
+  } catch (err) {
+    return alertBox(err.message);
+  }
+  if (amount <= 0) return alertBox('Amount must be more than zero.');
+  const t = TYPES[draft.type];
+  const record = {
+    id: editingId || newId(),
+    directorId: state.activeDirector,
+    type: draft.type,
+    date,
+    amount,
+    note: draft.note.trim(),
+    arrangements: t.bnb ? draft.arrangements : false,
+    strategy: t.sign === -1 ? draft.strategy : 'default',
+    planned: draft.planned,
+  };
+  if (editingId) {
+    state.transactions = state.transactions.map((x) => (x.id === editingId ? record : x));
+  } else {
+    state.transactions.push(record);
+  }
+  editingId = null;
+  draft = { ...blankDraft(), type: record.type, date: formatDay(toDay(record.date)) };
+  commit();
+  // Ready for the next entry: date selected so it can be typed over.
+  const next = document.querySelector('#txn-form [name=date]');
+  next?.focus();
+  next?.select();
+});
+
+app.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]');
+  if (!el || el.tagName === 'INPUT') return;
+  const act = el.dataset.act;
+  if (act === 'bulk') {
+    if (!companyReady()) return alertBox('Set the company year end first.');
+    const directorId = state.activeDirector;
+    openImportDialog({
+      company: state.company,
+      settings: state.settings,
+      existingCount: state.transactions.filter((t) => t.directorId === directorId).length,
+      directorName: state.directors.find((d) => d.id === directorId)?.name || 'this director',
+      onAdd: (lines, replace) => {
+        if (replace) state.transactions = state.transactions.filter((t) => t.directorId !== directorId);
+        for (const l of lines) {
+          state.transactions.push({
+            id: newId(), directorId, type: l.type, date: l.date, amount: l.amount,
+            note: l.note || '', arrangements: false, strategy: 'default', planned: false,
+          });
+        }
+        editingId = null;
+        commit();
+      },
+    });
+  } else if (act === 'restore') {
+    openRestoreDialog({
+      current: state,
+      onRestore: (data) => {
+        state = data;
+        editingId = null;
+        draft = blankDraft();
+        commit();
+      },
+    });
+  } else if (act === 'example') {
+    state = exampleState();
+    editingId = null;
+    draft = blankDraft();
+    commit();
+  } else if (act === 'export') {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `dla-${(state.company.name || 'company').replace(/\W+/g, '-').toLowerCase()}-${todayIso()}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  } else if (act === 'print') {
+    window.print();
+  } else if (act === 'reset') {
+    confirmBox('Clear all data in this browser? Export first if you want to keep it.', () => {
+      state = defaultState();
+      editingId = null;
+      draft = blankDraft();
+      commit();
+    });
+  } else if (act === 'director') {
+    state.activeDirector = el.dataset.id;
+    editingId = null;
+    commit();
+  } else if (act === 'add-director') {
+    const id = newId();
+    state.directors.push({ id, name: `Director ${state.directors.length + 1}` });
+    state.activeDirector = id;
+    commit();
+  } else if (act === 'remove-director') {
+    const d = state.directors.find((x) => x.id === state.activeDirector);
+    confirmBox(`Remove ${d.name} and all their transactions?`, () => {
+      state.transactions = state.transactions.filter((t) => t.directorId !== d.id);
+      state.directors = state.directors.filter((x) => x.id !== d.id);
+      state.activeDirector = state.directors[0].id;
+      commit();
+    });
+  } else if (act === 'edit') {
+    const t = state.transactions.find((x) => x.id === el.dataset.id);
+    editingId = t.id;
+    draft = { type: t.type, date: formatDay(toDay(t.date)), amount: (t.amount / 100).toFixed(2), note: t.note || '', arrangements: !!t.arrangements, strategy: t.strategy || 'default', planned: !!t.planned };
+    render();
+    document.getElementById('txn-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } else if (act === 'delete') {
+    state.transactions = state.transactions.filter((x) => x.id !== el.dataset.id);
+    if (editingId === el.dataset.id) editingId = null;
+    commit();
+  } else if (act === 'cancel-edit') {
+    editingId = null;
+    draft = blankDraft();
+    render();
+  }
+});
+
+// In-page dialogs rather than window.alert/confirm, which block automation and look dated.
+function alertBox(msg) {
+  dialog(`<p>${esc(msg)}</p><div class="row"><button class="primary" data-close>OK</button></div>`);
+}
+
+function confirmBox(msg, onYes) {
+  const d = dialog(`<p>${esc(msg)}</p><div class="row"><button class="danger" data-yes>Yes</button><button data-close>Cancel</button></div>`);
+  d.querySelector('[data-yes]').addEventListener('click', () => {
+    d.close();
+    d.remove();
+    onYes();
+  });
+}
+
+function dialog(html) {
+  const d = document.createElement('dialog');
+  d.innerHTML = html;
+  document.body.appendChild(d);
+  d.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => {
+    d.close();
+    d.remove();
+  }));
+  d.showModal();
+  return d;
+}
+
+render();
