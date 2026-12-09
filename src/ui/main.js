@@ -192,7 +192,7 @@ function results(r, txns) {
   if (!txns.length) {
     return `<div class="card"><p class="empty">No transactions yet for this director.</p></div>${rates()}`;
   }
-  return [summary(r), warnings(r), periodsTable(r), reliefTable(r), bikTable(r), ledger(r), rates()].join('');
+  return [summary(r), warnings(r), periodsTable(r), reliefTable(r), bikTable(r), ledger(r, txns.filter((t) => t.planned).length), rates()].join('');
 }
 
 function summary(r) {
@@ -285,7 +285,7 @@ function benefitStatus(y) {
   return '<span class="pill charged">Over £10,000</span>';
 }
 
-function ledger(r) {
+function ledger(r, plannedCount = 0) {
   const alloc = new Map(r.allocations.map((a) => [a.txnId, a]));
   const body = r.ledger.map((t) => {
     const a = alloc.get(t.id);
@@ -309,7 +309,10 @@ function ledger(r) {
       <td class="no-print nowrap"><button class="link" data-act="edit" data-id="${t.id}">Edit</button> <button class="link danger" data-act="delete" data-id="${t.id}">Delete</button></td>
     </tr>`;
   }).join('');
-  return `<section class="card"><h2>Ledger and allocation</h2>
+  const removePlanned = plannedCount
+    ? `<button class="link danger no-print" data-act="remove-planned">Remove all planned entries (${plannedCount})</button>`
+    : '';
+  return `<section class="card"><div class="card-head"><h2>Ledger and allocation</h2>${removePlanned}</div>
     <div class="scroll"><table><thead><tr><th>Date</th><th>Transaction</th><th class="n">Amount</th><th class="n">Balance</th><th>Allocated to</th><th class="no-print"></th></tr></thead>
     <tbody>${body}</tbody></table></div>
     <p class="hint">Positive balance means the director owes the company.</p></section>`;
@@ -474,6 +477,18 @@ app.addEventListener('click', (e) => {
       state = defaultState();
       editingId = null;
       draft = blankDraft();
+      commit();
+    });
+  } else if (act === 'remove-planned') {
+    const d = state.directors.find((x) => x.id === state.activeDirector);
+    const isPlanned = (t) => t.directorId === d.id && t.planned;
+    const n = state.transactions.filter(isPlanned).length;
+    confirmBox(`Remove ${n} planned ${n === 1 ? 'entry' : 'entries'} for ${d.name}? Actual entries are kept.`, () => {
+      if (state.transactions.some((t) => t.id === editingId && isPlanned(t))) {
+        editingId = null;
+        draft = blankDraft();
+      }
+      state.transactions = state.transactions.filter((t) => !isPlanned(t));
       commit();
     });
   } else if (act === 'director') {
