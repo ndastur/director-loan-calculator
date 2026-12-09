@@ -53,7 +53,7 @@ In Xero run Accounting > Reports > Account Transactions for the Directors' Loan 
 - 30-day rule: repayments of £5,000 or more that have £5,000 or more of new loans from a later period within 30 days are matched to those new loans rather than relieving the earlier loan. Dividends and salary credited are outside the rule.
 - Arrangements rule: applied only when a repayment is flagged, because it depends on intent. The app warns when the pattern suggests it.
 - s458 relief is due 9 months and 1 day after the end of the period in which the loan is cleared.
-- Benefit in kind applies when the balance exceeds £10,000 at any point in the tax year. Both the average and precise methods are shown, less any interest paid.
+- Benefit in kind applies when the balance exceeds £10,000 at any point in the tax year. Both the average and precise methods are shown, less any interest paid. If the interest paid for the year is at least the official rate interest, there is no benefit and the year is marked "Covered by interest".
 
 ## Not modelled
 

@@ -1,7 +1,7 @@
 // Beneficial loan (benefit in kind) by tax year, from the actual daily account balance.
 // Average ("normal") method and precise (daily) method are both calculated; HMRC uses the
 // average method by default, the taxpayer can elect precise, and HMRC can require it.
-import { taxYearBounds, taxYearLabel, taxYearOf, addMonths } from './dates.js';
+import { taxYearBounds, taxYearLabel, taxYearOf, addMonths, formatDay } from './dates.js';
 import { ORI_RATES, CLASS_1A_RATES, BIK_THRESHOLD, rateAt } from './rates.js';
 import { applyBp, formatPence } from './money.js';
 
@@ -23,13 +23,19 @@ export function computeBik(txns, fromYear, toYear) {
   const dividends = new Map();
   const salary = new Map();
   const writeoffs = new Map();
+  const late = [];
   const add = (map, y, v) => map.set(y, (map.get(y) || 0) + v);
 
   for (const t of txns) {
     const s = SIGN[t.type];
     if (s) delta.set(t.day, (delta.get(t.day) || 0) + s * t.amount);
     const y = taxYearOf(t.day);
-    if (t.type === 'interest_paid') add(interest, y, t.amount);
+    if (t.type === 'interest_paid') {
+      // Counts for the year it is paid for (s175(3)(b) ITEPA 2003), not necessarily the year paid in.
+      const forYear = Number.isInteger(t.forYear) ? t.forYear : y;
+      add(interest, forYear, t.amount);
+      if (forYear < y) late.push({ day: t.day, amount: t.amount, forYear });
+    }
     if (t.type === 'dividend') add(dividends, y, t.amount);
     if (t.type === 'salary') add(salary, y, t.amount);
     if (t.type === 'writeoff') add(writeoffs, y, t.amount);
@@ -86,12 +92,27 @@ export function computeBik(txns, fromYear, toYear) {
     const c1aBp = rateAt(CLASS_1A_RATES, start).bp;
     const label = taxYearLabel(y);
     const notes = [];
-    if (beneficial) {
+    // No benefit if interest paid for the year at least equals interest at the official rate.
+    const coveredByInterest = beneficial && paid > 0 && cashAverage === 0;
+    if (beneficial && paid > 0) {
+      if (coveredByInterest) {
+        notes.push({ level: 'info', msg: `${label}: interest paid (${formatPence(paid)}) is at least the official rate interest (${formatPence(average)}), so there is no taxable benefit and no Class 1A NIC.` });
+      } else {
+        notes.push({ level: 'info', msg: `${label}: interest paid (${formatPence(paid)}) is below the official rate interest (${formatPence(average)}). A further ${formatPence(cashAverage)} paid for the year would remove the benefit.` });
+      }
+    }
+    if (coveredByInterest && cashPrecise > 0) {
+      notes.push({ level: 'warning', msg: `${label}: interest paid covers the average method but not the precise method (${formatPence(precise)}). If HMRC requires the precise method, a benefit of ${formatPence(cashPrecise)} remains.` });
+    }
+    if (beneficial && !coveredByInterest) {
       if (cashPrecise > cashAverage * 1.1 + 5000) {
         notes.push({ level: 'warning', msg: `${label}: the precise method gives a higher benefit (${formatPence(cashPrecise)}) than the average method (${formatPence(cashAverage)}). HMRC can require the precise method, typically where the balance swings within the year.` });
       } else if (cashPrecise < cashAverage) {
         notes.push({ level: 'info', msg: `${label}: the precise method gives a lower benefit (${formatPence(cashPrecise)}). The director can elect to use it.` });
       }
+    }
+    for (const l of late.filter((x) => x.forYear === y)) {
+      notes.push({ level: 'info', msg: `${label}: interest of ${formatPence(l.amount)} paid on ${formatDay(l.day)} is counted for this year. That only works if the loan terms required interest during ${label}; an agreement made after the year end does not count. If the tax for that year is already settled, the director can claim a recalculation under ITEPA 2003 s191.` });
     }
     const wo = writeoffs.get(y) || 0;
     if (wo > 0) {
@@ -115,6 +136,7 @@ export function computeBik(txns, fromYear, toYear) {
       interestPaid: paid,
       cashAverage,
       cashPrecise,
+      coveredByInterest,
       class1ABp: c1aBp,
       class1A: applyBp(cashAverage, c1aBp),
       dividends: dividends.get(y) || 0,

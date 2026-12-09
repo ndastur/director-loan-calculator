@@ -1,7 +1,7 @@
 import '../style.css';
 import { computeDirector, TYPES, STRATEGIES } from '../engine/engine.js';
 import { formatPence, toPence, formatBp } from '../engine/money.js';
-import { formatDay, todayIso, toDay, daysInMonth } from '../engine/dates.js';
+import { formatDay, todayIso, toDay, daysInMonth, taxYearOf, taxYearLabel } from '../engine/dates.js';
 import { S455_RATES, ORI_RATES, CLASS_1A_RATES } from '../engine/rates.js';
 import { validYearEnd } from '../engine/periods.js';
 import { load, save, newId, defaultState, exampleState } from './state.js';
@@ -21,7 +21,7 @@ const money = (p) => formatPence(p);
 const day = (d) => formatDay(d);
 
 function blankDraft() {
-  return { type: 'advance', date: formatDay(toDay(todayIso())), amount: '', note: '', arrangements: false, strategy: 'default', planned: false };
+  return { type: 'advance', date: formatDay(toDay(todayIso())), amount: '', note: '', arrangements: false, strategy: 'default', planned: false, forYear: '' };
 }
 
 function longDate(iso) {
@@ -155,6 +155,7 @@ function form() {
       ${t.bnb ? `<label class="check"><input type="checkbox" name="arrangements" ${draft.arrangements ? 'checked' : ''}> Arrangements to redraw existed when repaid
         <small>Applies the s464C(3) arrangements rule if £15,000+ was outstanding.</small></label>` : ''}
       ${credit ? `<label>Allocate to loans<select name="strategy">${stratOpts}</select></label>` : ''}
+      ${draft.type === 'interest_paid' ? forYearField() : ''}
       <label class="check"><input type="checkbox" name="planned" ${draft.planned ? 'checked' : ''}> Planned (not yet happened)</label>
       <label>Note<input name="note" value="${esc(draft.note)}" placeholder="Optional"></label>
       <p class="hint">${hintFor(draft.type)}</p>
@@ -163,6 +164,15 @@ function form() {
         ${editingId ? '<button type="button" data-act="cancel-edit">Cancel</button>' : ''}
       </div>
     </form>`;
+}
+
+// Interest counts for the tax year it is paid for, which can be earlier than the year it is paid in.
+function forYearField() {
+  const now = taxYearOf(toDay(todayIso()));
+  const years = Array.from({ length: 7 }, (_, i) => now + 1 - i);
+  const opts = years.map((y) => `<option value="${y}" ${String(draft.forYear) === String(y) ? 'selected' : ''}>${taxYearLabel(y)}</option>`).join('');
+  return `<label>For tax year<select name="forYear"><option value="">The tax year it was paid in</option>${opts}</select>
+    <small>Interest paid after 5 April can count for the earlier year if it is for that year and the loan terms required it then.</small></label>`;
 }
 
 function hintFor(type) {
@@ -174,7 +184,7 @@ function hintFor(type) {
     dividend: 'Dividend credited to the account. Use the date it was paid or credited. Outside the bed and breakfasting rules.',
     salary: 'Net salary or bonus credited to the account after PAYE. Outside the bed and breakfasting rules.',
     writeoff: 'Loan formally released. Taxed on the director as dividend income; s458 relief for the company.',
-    interest_paid: 'Interest actually paid to the company in the tax year. Reduces the benefit in kind; no effect on the balance.',
+    interest_paid: 'Interest actually paid to the company under the loan terms. Reduces the benefit in kind for the tax year it is paid for; no effect on the balance. Interest added to the loan does not count.',
   }[type];
 }
 
@@ -250,23 +260,29 @@ function bikTable(r) {
   const years = r.bik.filter((y) => y.max || y.dividends || y.salary || y.writeoffs || y.interestPaid);
   if (!years.length) return '';
   const showWo = years.some((y) => y.writeoffs);
-  const showInt = years.some((y) => y.interestPaid);
+  const showInt = years.some((y) => y.interestPaid || y.beneficial);
   const body = years.map((y) => `<tr>
     <td>${y.label}</td>
     <td class="n">${money(y.max)}</td>
-    <td>${y.beneficial ? '<span class="pill charged">Over £10,000</span>' : 'No'}</td>
+    <td>${benefitStatus(y)}</td>
     <td class="n">${formatBp(Math.round(y.avgOriBp))}</td>
     <td class="n">${y.beneficial ? money(y.average) : ''}${y.beneficial ? `<br><small>${y.months} whole tax months</small>` : ''}</td>
     <td class="n">${y.beneficial ? money(y.precise) : ''}</td>
-    ${showInt ? `<td class="n">${y.interestPaid ? money(y.interestPaid) : ''}</td>` : ''}
+    ${showInt ? `<td class="n">${y.interestPaid ? money(y.interestPaid) : ''}${y.beneficial && !y.coveredByInterest ? `<br><small>${money(y.average)} needed</small>` : ''}</td>` : ''}
     <td class="n"><b>${y.beneficial ? money(y.cashAverage) : ''}</b></td>
     <td class="n">${y.beneficial ? money(y.class1A) : ''}${y.beneficial ? `<br><small>at ${formatBp(y.class1ABp)}</small>` : ''}</td>
     ${showWo ? `<td class="n">${y.writeoffs ? money(y.writeoffs) : ''}</td>` : ''}
   </tr>`).join('');
   return `<section class="card"><h2>Beneficial loan by tax year</h2>
-    <div class="scroll"><table><thead><tr><th>Tax year</th><th class="n">Highest balance</th><th>Benefit?</th><th class="n">Official rate</th><th class="n">Average method</th><th class="n">Precise method</th>${showInt ? '<th class="n">Interest paid</th>' : ''}<th class="n">Cash equivalent (P11D)</th><th class="n">Class 1A</th>${showWo ? '<th class="n">Written off</th>' : ''}</tr></thead>
+    <div class="scroll"><table><thead><tr><th>Tax year</th><th class="n">Highest balance</th><th>Benefit?</th><th class="n">Official rate</th><th class="n">Official rate interest: average method</th><th class="n">Official rate interest: precise method</th>${showInt ? '<th class="n">Interest paid</th>' : ''}<th class="n">Cash equivalent (P11D)</th><th class="n">Class 1A</th>${showWo ? '<th class="n">Written off</th>' : ''}</tr></thead>
     <tbody>${body}</tbody></table></div>
-    <p class="hint">Cash equivalent uses the average method, which is the default. The director can elect the precise method if lower; HMRC can require it if higher.</p></section>`;
+    <p class="hint">Cash equivalent is the official rate interest less any interest the director pays for the year. No benefit arises if the interest paid is at least the official rate interest, which happens when the loan carries interest at or above the official rate and the interest is actually paid (interest added to the loan does not count). The interest does not have to be paid by 5 April, or monthly: it counts for the year it is paid for, provided the loan terms required it during that year. Paying within the year is simplest, as HMRC normally works from the interest paid in the year. Record payments as "Interest paid to company"; the company pays corporation tax on that interest. The average method is the default. The director can elect the precise method if lower; HMRC can require it if higher.</p></section>`;
+}
+
+function benefitStatus(y) {
+  if (!y.beneficial) return 'No';
+  if (y.coveredByInterest) return '<span class="pill">Covered by interest</span>';
+  return '<span class="pill charged">Over £10,000</span>';
 }
 
 function ledger(r) {
@@ -286,7 +302,7 @@ function ledger(r) {
     const flags = [t.planned ? '<span class="pill open">Planned</span>' : '', t.arrangements ? '<span class="pill window">Arrangements</span>' : ''].join(' ');
     return `<tr class="${t.planned ? 'planned' : ''}">
       <td>${day(t.day)}</td>
-      <td>${esc(TYPES[t.type].label)} ${flags}${t.note ? `<br><small>${esc(t.note)}</small>` : ''}</td>
+      <td>${esc(TYPES[t.type].label)}${t.forYear != null ? ` for ${taxYearLabel(t.forYear)}` : ''} ${flags}${t.note ? `<br><small>${esc(t.note)}</small>` : ''}</td>
       <td class="n">${sign === 0 ? money(t.amount) : money(sign * t.amount)}</td>
       <td class="n">${sign === 0 ? '' : money(t.balance)}</td>
       <td><small>${detail}</small></td>
@@ -362,6 +378,7 @@ function readForm(f) {
     arrangements: f.arrangements ? f.arrangements.checked : false,
     strategy: f.strategy ? f.strategy.value : 'default',
     planned: f.planned.checked,
+    forYear: f.forYear ? f.forYear.value : '',
   };
 }
 
@@ -388,6 +405,7 @@ app.addEventListener('submit', (e) => {
     arrangements: t.bnb ? draft.arrangements : false,
     strategy: t.sign === -1 ? draft.strategy : 'default',
     planned: draft.planned,
+    ...(draft.type === 'interest_paid' && draft.forYear !== '' ? { forYear: Number(draft.forYear) } : {}),
   };
   if (editingId) {
     state.transactions = state.transactions.map((x) => (x.id === editingId ? record : x));
@@ -478,7 +496,7 @@ app.addEventListener('click', (e) => {
   } else if (act === 'edit') {
     const t = state.transactions.find((x) => x.id === el.dataset.id);
     editingId = t.id;
-    draft = { type: t.type, date: formatDay(toDay(t.date)), amount: (t.amount / 100).toFixed(2), note: t.note || '', arrangements: !!t.arrangements, strategy: t.strategy || 'default', planned: !!t.planned };
+    draft = { type: t.type, date: formatDay(toDay(t.date)), amount: (t.amount / 100).toFixed(2), note: t.note || '', arrangements: !!t.arrangements, strategy: t.strategy || 'default', planned: !!t.planned, forYear: t.forYear ?? '' };
     render();
     document.getElementById('txn-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   } else if (act === 'delete') {

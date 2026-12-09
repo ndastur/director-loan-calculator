@@ -332,7 +332,7 @@ export function computeDirector({ company, settings = {}, transactions }) {
     })),
     matches: matches.map((m) => ({ repDay: m.rep.day, loanDay: m.loan.day, amount: m.amount, rule: m.rule })),
     reliefs,
-    ledger: txns.map((t) => ({ id: t.id, day: t.day, type: t.type, amount: t.amount, balance: t.balAfter, ap: t.ap, note: t.note || '', planned: !!t.planned, arrangements: !!t.arrangements })),
+    ledger: txns.map((t) => ({ id: t.id, day: t.day, type: t.type, amount: t.amount, balance: t.balAfter, ap: t.ap, note: t.note || '', planned: !!t.planned, arrangements: !!t.arrangements, forYear: Number.isInteger(t.forYear) ? t.forYear : null })),
     bik,
     summary: {
       balance: balanceAt(asAt),

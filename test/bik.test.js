@@ -48,3 +48,63 @@ test('balance spikes within the year: precise method warning', () => {
   assert.ok(y.precise > y.average);
   assert.ok(r.warnings.some((w) => w.msg.includes('precise method gives a higher')));
 });
+
+test('interest paid at the official rate: no benefit, flagged as covered', () => {
+  const r = computeDirector({
+    company,
+    settings: { asAt: '2027-04-05' },
+    transactions: [tx('advance', '2026-03-01', 12000), tx('interest_paid', '2027-03-31', 450)],
+  });
+  const y = year(r, 2026);
+  assert.equal(y.beneficial, true);
+  assert.equal(y.coveredByInterest, true);
+  assert.equal(y.cashAverage, 0);
+  assert.equal(y.class1A, 0);
+  assert.ok(r.warnings.some((w) => w.msg.includes('no taxable benefit')));
+});
+
+test('interest paid above the official rate: still no benefit, never negative', () => {
+  const r = computeDirector({
+    company,
+    settings: { asAt: '2027-04-05' },
+    transactions: [tx('advance', '2026-03-01', 12000), tx('interest_paid', '2027-03-31', 600)],
+  });
+  const y = year(r, 2026);
+  assert.equal(y.coveredByInterest, true);
+  assert.equal(y.cashAverage, 0);
+  assert.equal(y.cashPrecise, 0);
+});
+
+test('interest paid below the official rate: shortfall shown', () => {
+  const r = computeDirector({
+    company,
+    settings: { asAt: '2027-04-05' },
+    transactions: [tx('advance', '2026-03-01', 12000), tx('interest_paid', '2027-03-31', 200)],
+  });
+  assert.equal(year(r, 2026).coveredByInterest, false);
+  assert.ok(r.warnings.some((w) => w.msg.includes('A further £250.00 paid for the year')));
+});
+
+test('interest paid after 5 April counts for the year it is paid for', () => {
+  const r = computeDirector({
+    company,
+    settings: { asAt: '2027-07-05' },
+    transactions: [tx('advance', '2026-03-01', 12000), { ...tx('interest_paid', '2027-05-31', 450), forYear: 2026 }],
+  });
+  const y = year(r, 2026);
+  assert.equal(y.interestPaid, 45000);
+  assert.equal(y.coveredByInterest, true);
+  assert.equal(year(r, 2027).interestPaid, 0);
+  assert.ok(r.warnings.some((w) => w.msg.includes('is counted for this year')));
+});
+
+test('interest paid after 5 April without a year counts for the year paid in', () => {
+  const r = computeDirector({
+    company,
+    settings: { asAt: '2027-07-05' },
+    transactions: [tx('advance', '2026-03-01', 12000), tx('interest_paid', '2027-05-31', 450)],
+  });
+  assert.equal(year(r, 2026).interestPaid, 0);
+  assert.equal(year(r, 2026).cashAverage, 45000);
+  assert.equal(year(r, 2027).interestPaid, 45000);
+});
