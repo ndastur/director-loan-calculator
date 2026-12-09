@@ -148,3 +148,6 @@ ul.small { font-size: 12px; }
 dialog.mid { max-width: 600px; width: 92vw; }
 
 .card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.cards-title { margin: 4px 0 8px; font-size: 13px; color: var(--muted); }
+.planned-cards .stat { border-style: dashed; }
+.confirm-hint { margin: -6px 0 10px; color: var(--accent); }

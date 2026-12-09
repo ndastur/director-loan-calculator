@@ -159,3 +159,12 @@ test('planned transactions can be excluded', () => {
   assert.equal(gbp(ap(without, '2025-12-31').chargeable), 10000);
   assert.equal(without.summary.actions[0].lastDay, toDay('2026-09-30'));
 });
+
+test('planned repayment after the s455 due date is flagged', () => {
+  const company = { yearEndMonth: 3, yearEndDay: 31 };
+  const t = [tx('advance', '2025-06-01', 30000), tx('repayment', '2027-02-01', 30000, { planned: true })];
+  const r = computeDirector({ company, settings: { asAt: '2026-12-09' }, transactions: t });
+  assert.ok(r.warnings.some((w) => w.msg.includes('after their s455 due date of 1 Jan 2027') && w.msg.includes('by 31 Dec 2026')));
+  const onTime = computeDirector({ company, settings: { asAt: '2026-12-09' }, transactions: [t[0], tx('repayment', '2026-12-20', 30000, { planned: true })] });
+  assert.ok(!onTime.warnings.some((w) => w.msg.includes('after their s455 due date')));
+});

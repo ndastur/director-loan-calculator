@@ -273,6 +273,24 @@ export function computeDirector({ company, settings = {}, transactions }) {
     }
   }
 
+  // Planned credits that land on or after the s455 due date: the charge still arises and is
+  // only reclaimed later, which is easy to miss when modelling.
+  const lateByTxn = new Map();
+  for (const l of lots) {
+    const due = periods[l.ap].due;
+    for (const r of l.reductions) {
+      if (r.day < due || !r.by?.planned) continue;
+      const key = `${r.by.id}|${due}`;
+      const e = lateByTxn.get(key) || { txn: r.by, due, amount: 0 };
+      e.amount += r.amount;
+      lateByTxn.set(key, e);
+    }
+  }
+  for (const e of lateByTxn.values()) {
+    if (e.due <= asAt) continue; // charge already fixed: a later credit is how relief is obtained
+    warn('warning', `Planned ${TYPES[e.txn.type].label.toLowerCase()} on ${formatDay(e.txn.day)} clears ${formatPence(e.amount)} of loans after their s455 due date of ${formatDay(e.due)}. The s455 is still payable and is reclaimed later as s458 relief. To avoid it, the credit must be made by ${formatDay(e.due - 1)}.`, e.txn.id);
+  }
+
   // ---- Position as at ----
   const charged = sum(apResults.filter((a) => a.status === 'charged').map((a) => a.tax));
   const reliefAvailable = sum(reliefs.filter((r) => r.claimableFrom <= asAt).map((r) => r.tax));

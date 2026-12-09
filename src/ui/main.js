@@ -13,6 +13,7 @@ const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'Ju
 
 let state = load();
 let editingId = null;
+let confirming = false; // editing a planned entry to record what actually happened
 let draft = blankDraft();
 
 const app = document.getElementById('app');
@@ -114,9 +115,13 @@ function workspace() {
   const director = state.directors.find((d) => d.id === state.activeDirector) || state.directors[0];
   const txns = state.transactions.filter((t) => t.directorId === director.id);
   let result;
+  let actual = null;
   let error = null;
   try {
     result = computeDirector({ company: state.company, settings: state.settings, transactions: txns });
+    if (state.settings.includePlanned && txns.some((t) => t.planned)) {
+      actual = computeDirector({ company: state.company, settings: { ...state.settings, includePlanned: false }, transactions: txns });
+    }
   } catch (e) {
     error = e.message;
   }
@@ -133,7 +138,7 @@ function workspace() {
         ${form()}
       </aside>
       <main class="results">
-        ${error ? `<div class="card err">${esc(error)}</div>` : results(result, txns)}
+        ${error ? `<div class="card err">${esc(error)}</div>` : results(result, txns, actual)}
       </main>
     </div>`;
 }
@@ -146,7 +151,8 @@ function form() {
     .map(([k, v]) => `<option value="${k}" ${draft.strategy === k ? 'selected' : ''}>${v}</option>`).join('');
   return `
     <form id="txn-form" autocomplete="off">
-      <h2>${editingId ? 'Edit transaction' : 'Add transaction'}</h2>
+      <h2>${confirming ? 'Confirm planned entry' : editingId ? 'Edit transaction' : 'Add transaction'}</h2>
+      ${confirming ? '<p class="hint confirm-hint">Check the date and amount are what actually happened, then save. It will no longer be planned.</p>' : ''}
       <label>Type<select name="type">${typeOpts}</select></label>
       <div class="grid2">
         ${dateField({ label: 'Date', attrs: 'name="date" required', value: draft.date })}
@@ -160,7 +166,7 @@ function form() {
       <label>Note<input name="note" value="${esc(draft.note)}" placeholder="Optional"></label>
       <p class="hint">${hintFor(draft.type)}</p>
       <div class="row">
-        <button type="submit" class="primary">${editingId ? 'Save' : 'Add'}</button>
+        <button type="submit" class="primary">${confirming ? 'Confirm as actual' : editingId ? 'Save' : 'Add'}</button>
         ${editingId ? '<button type="button" data-act="cancel-edit">Cancel</button>' : ''}
       </div>
     </form>`;
@@ -188,14 +194,60 @@ function hintFor(type) {
   }[type];
 }
 
-function results(r, txns) {
+function results(r, txns, actual) {
   if (!txns.length) {
     return `<div class="card"><p class="empty">No transactions yet for this director.</p></div>${rates()}`;
   }
-  return [summary(r), warnings(r), periodsTable(r), reliefTable(r), bikTable(r), ledger(r, txns.filter((t) => t.planned).length), rates()].join('');
+  return [summary(r, actual), warnings(r), periodsTable(r), reliefTable(r), bikTable(r), ledger(r, txns.filter((t) => t.planned).length), rates()].join('');
 }
 
-function summary(r) {
+// With planned entries, show the actual position and the position once the plans happen side by
+// side, so every card in a row is on the same basis.
+function summary(r, actual) {
+  if (!actual) return actualCards(r) + deadlines(r, 'Deadlines');
+  return `<h2 class="cards-title">Actual entries</h2>${actualCards(actual)}
+    <h2 class="cards-title">With planned entries</h2>${plannedCards(r, actual)}
+    ${deadlines(r, 'Deadlines with planned entries')}`;
+}
+
+const totalS455 = (r) => r.periods.reduce((a, p) => a + p.tax, 0);
+
+function change(now, base, { lessIsGood = true } = {}) {
+  const d = now - base;
+  if (!d) return 'no change';
+  const good = (d < 0) === lessIsGood;
+  return `<span class="${good ? 'ok' : 'bad'}">${money(Math.abs(d))} ${d < 0 ? 'less' : 'more'}</span> than actual`;
+}
+
+function plannedCards(r, actual) {
+  const last = r.ledger.at(-1);
+  const endDay = Math.max(r.asAt, last ? last.day : r.asAt);
+  const bal = last && last.day > r.asAt ? last.balance : r.summary.balance;
+  const next = r.summary.actions[0];
+  const nextActual = actual.summary.actions[0];
+  let nextNote = 'nothing at risk on these figures';
+  if (next) {
+    nextNote = `repay by ${day(next.lastDay)} to avoid ${money(next.tax)}`;
+  } else if (nextActual) {
+    nextNote = 'planned entries clear every pending charge';
+  }
+  return `
+    <section class="cards planned-cards">
+      <div class="card stat"><span>Balance at ${day(endDay)}</span><strong>${money(Math.abs(bal))}</strong><small>${bal >= 0 ? 'owed by director' : 'owed to director'}, ${change(bal, actual.summary.balance)}</small></div>
+      <div class="card stat ${next ? 'alert' : ''}"><span>Next s455 deadline</span>
+        ${next ? `<strong>${money(next.amount)}</strong>` : '<strong>None</strong>'}<small>${nextNote}</small>
+      </div>
+      <div class="card stat"><span>s455 in total, all periods</span><strong>${money(totalS455(r))}</strong><small>${change(totalS455(r), totalS455(actual))} (${money(totalS455(actual))})</small></div>
+      <div class="card stat"><span>s458 relief to come</span><strong>${money(r.summary.reliefPending)}</strong><small>${change(r.summary.reliefPending, actual.summary.reliefPending, { lessIsGood: false })}</small></div>
+    </section>`;
+}
+
+function deadlines(r, title) {
+  const s = r.summary;
+  return s.actions.length > 1 ? `<section class="card"><h2>${title}</h2><ul class="plain">${s.actions.map((a) => `<li>Repay <b>${money(a.amount)}</b> by <b>${day(a.lastDay)}</b> to avoid ${money(a.tax)} s455</li>`).join('')}</ul></section>` : '';
+}
+
+function actualCards(r) {
   const s = r.summary;
   const next = s.actions[0];
   const balLabel = s.balance >= 0 ? 'owed by director' : 'owed to director';
@@ -207,8 +259,7 @@ function summary(r) {
       </div>
       <div class="card stat"><span>s455 due or paid</span><strong>${money(s.s455Charged)}</strong><small>relief claimable now ${money(s.reliefAvailable)}</small></div>
       <div class="card stat"><span>s458 relief to come</span><strong>${money(s.reliefPending)}</strong><small>${s.reliefPending ? 'see relief table' : 'none'}</small></div>
-    </section>
-    ${s.actions.length > 1 ? `<section class="card"><h2>Deadlines</h2><ul class="plain">${s.actions.map((a) => `<li>Repay <b>${money(a.amount)}</b> by <b>${day(a.lastDay)}</b> to avoid ${money(a.tax)} s455</li>`).join('')}</ul></section>` : ''}`;
+    </section>`;
 }
 
 function warnings(r) {
@@ -306,7 +357,7 @@ function ledger(r, plannedCount = 0) {
       <td class="n">${sign === 0 ? money(t.amount) : money(sign * t.amount)}</td>
       <td class="n">${sign === 0 ? '' : money(t.balance)}</td>
       <td><small>${detail}</small></td>
-      <td class="no-print nowrap"><button class="link" data-act="edit" data-id="${t.id}">Edit</button> <button class="link danger" data-act="delete" data-id="${t.id}">Delete</button></td>
+      <td class="no-print nowrap">${t.planned ? `<button class="link" data-act="confirm" data-id="${t.id}">Confirm</button> ` : ''}<button class="link" data-act="edit" data-id="${t.id}">Edit</button> <button class="link danger" data-act="delete" data-id="${t.id}">Delete</button></td>
     </tr>`;
   }).join('');
   const removePlanned = plannedCount
@@ -416,6 +467,7 @@ app.addEventListener('submit', (e) => {
     state.transactions.push(record);
   }
   editingId = null;
+  confirming = false;
   draft = { ...blankDraft(), type: record.type, date: formatDay(toDay(record.date)) };
   commit();
   // Ready for the next entry: date selected so it can be typed over.
@@ -445,6 +497,7 @@ app.addEventListener('click', (e) => {
           });
         }
         editingId = null;
+        confirming = false;
         commit();
       },
     });
@@ -454,6 +507,7 @@ app.addEventListener('click', (e) => {
       onRestore: (data) => {
         state = data;
         editingId = null;
+        confirming = false;
         draft = blankDraft();
         commit();
       },
@@ -461,6 +515,7 @@ app.addEventListener('click', (e) => {
   } else if (act === 'example') {
     state = exampleState();
     editingId = null;
+    confirming = false;
     draft = blankDraft();
     commit();
   } else if (act === 'export') {
@@ -476,6 +531,7 @@ app.addEventListener('click', (e) => {
     confirmBox('Clear all data in this browser? Export first if you want to keep it.', () => {
       state = defaultState();
       editingId = null;
+      confirming = false;
       draft = blankDraft();
       commit();
     });
@@ -486,6 +542,7 @@ app.addEventListener('click', (e) => {
     confirmBox(`Remove ${n} planned ${n === 1 ? 'entry' : 'entries'} for ${d.name}? Actual entries are kept.`, () => {
       if (state.transactions.some((t) => t.id === editingId && isPlanned(t))) {
         editingId = null;
+        confirming = false;
         draft = blankDraft();
       }
       state.transactions = state.transactions.filter((t) => !isPlanned(t));
@@ -494,6 +551,7 @@ app.addEventListener('click', (e) => {
   } else if (act === 'director') {
     state.activeDirector = el.dataset.id;
     editingId = null;
+    confirming = false;
     commit();
   } else if (act === 'add-director') {
     const id = newId();
@@ -508,18 +566,28 @@ app.addEventListener('click', (e) => {
       state.activeDirector = state.directors[0].id;
       commit();
     });
-  } else if (act === 'edit') {
+  } else if (act === 'edit' || act === 'confirm') {
     const t = state.transactions.find((x) => x.id === el.dataset.id);
     editingId = t.id;
-    draft = { type: t.type, date: formatDay(toDay(t.date)), amount: (t.amount / 100).toFixed(2), note: t.note || '', arrangements: !!t.arrangements, strategy: t.strategy || 'default', planned: !!t.planned, forYear: t.forYear ?? '' };
+    confirming = act === 'confirm';
+    draft = { type: t.type, date: formatDay(toDay(t.date)), amount: (t.amount / 100).toFixed(2), note: t.note || '', arrangements: !!t.arrangements, strategy: t.strategy || 'default', planned: confirming ? false : !!t.planned, forYear: t.forYear ?? '' };
     render();
     document.getElementById('txn-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (confirming) {
+      const d = document.querySelector('#txn-form [name=date]');
+      d?.focus();
+      d?.select();
+    }
   } else if (act === 'delete') {
     state.transactions = state.transactions.filter((x) => x.id !== el.dataset.id);
-    if (editingId === el.dataset.id) editingId = null;
+    if (editingId === el.dataset.id) {
+      editingId = null;
+      confirming = false;
+    }
     commit();
   } else if (act === 'cancel-edit') {
     editingId = null;
+    confirming = false;
     draft = blankDraft();
     render();
   }
