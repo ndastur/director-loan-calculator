@@ -123,3 +123,12 @@ test('dividend cost of clearing a loan: no allowance, marginal rates', async () 
   const e = dividendTaxEstimate(150000, 2026, { useAllowance: false });
   assert.deepEqual(e.bands.map((b) => b.tax), [16125, 53625, 59025]);
 });
+
+test('carrying cost of £6,000 outstanding: 3.75% benefit, income tax and Class 1A', async () => {
+  const { loanCarryingCost } = await import('../src/engine/divtax.js');
+  const { toDay } = await import('../src/engine/dates.js');
+  const c = loanCarryingCost(600000, toDay('2027-12-31'));
+  assert.equal(c.benefit, 22500);
+  assert.deepEqual(c.incomeTax, [4500, 9000, 10125]);
+  assert.equal(c.class1A, 3375);
+});

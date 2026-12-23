@@ -1,6 +1,6 @@
 import '../style.css';
 import { computeDirector, TYPES, STRATEGIES } from '../engine/engine.js';
-import { dividendTaxEstimate } from '../engine/divtax.js';
+import { dividendTaxEstimate, loanCarryingCost } from '../engine/divtax.js';
 import { formatPence, toPence, formatBp } from '../engine/money.js';
 import { formatDay, todayIso, toDay, daysInMonth, taxYearOf, taxYearLabel } from '../engine/dates.js';
 import { S455_RATES, ORI_RATES, CLASS_1A_RATES } from '../engine/rates.js';
@@ -291,11 +291,14 @@ function deadlines(r, title) {
   const items = s.actions.map((a) => {
     const e = dividendTaxEstimate(a.amount, taxYearOf(a.lastDay), { useAllowance: false });
     const [basic, higher, additional] = e.bands.map((b) => money(b.tax));
+    const c = loanCarryingCost(a.amount, a.lastDay);
+    const it = c.incomeTax.map(money).join(' / ');
     return `<li>Repay <b>${money(a.amount)}</b> by <b>${day(a.lastDay)}</b> to avoid ${money(a.tax)} s455
-      <br><small>Clearing it with a dividend costs ${basic} / ${higher} / ${additional} in personal tax (basic / higher / additional rate)</small></li>`;
+      <br><small><b>Clear it with a dividend:</b> ${basic} / ${higher} / ${additional} dividend tax, once.</small>
+      <br><small><b>Leave it outstanding:</b> ${money(a.tax)} s455, repaid once cleared, plus each year a ${money(c.benefit)} benefit in kind at ${formatBp(c.oriBp)}: ${it} income tax and ${money(c.class1A)} Class 1A for the company, not repaid.</small></li>`;
   }).join('');
   return `<section class="card"><h2>${title}</h2><ul class="plain deadlines">${items}</ul>
-    <p class="hint">s455 is repaid as s458 relief once the loan is cleared, 9 months and 1 day after the end of the accounting period it is cleared in. Dividend tax is not repaid. Dividend tax shown assumes the allowance is already used.</p></section>`;
+    <p class="hint">Rates shown as basic / higher / additional. s455 is repaid as s458 relief once the loan is cleared, 9 months and 1 day after the end of the accounting period it is cleared in. Dividend tax, tax on the benefit in kind and Class 1A are not. The benefit in kind arises only while the account is over £10,000, and not if the director pays interest at the official rate (the company is then taxed on that interest). A loan cleared later with a dividend still pays the dividend tax then. Dividend tax shown assumes the allowance is already used; income tax rates are for England, Wales and Northern Ireland.</p></section>`;
 }
 
 function actualCards(r) {

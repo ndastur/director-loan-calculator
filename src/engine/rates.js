@@ -61,6 +61,12 @@ export const DIVIDEND_TAX = [
   },
 ];
 
+// Income tax rates on earnings (England, Wales and Northern Ireland), for the benefit in kind.
+export const INCOME_TAX_RATES = [
+  { from: '2010-04-06', basic: 2000, higher: 4000, additional: 5000 },
+  { from: '2013-04-06', basic: 2000, higher: 4000, additional: 4500 },
+];
+
 // Income tax thresholds (total income), for explanatory notes. Personal allowance is withdrawn
 // at £1 for every £2 of adjusted net income over £100,000, so it has gone by £125,140.
 export const INCOME_TAX_BANDS = [
