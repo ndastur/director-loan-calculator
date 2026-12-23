@@ -43,6 +43,30 @@ export const BIK_THRESHOLD = [
   { from: '2014-04-06', pence: 1000000 },
 ];
 
+// Dividend tax by tax year (from 6 April). Rates in basis points; allowance in pence.
+export const DIVIDEND_TAX = [
+  { from: '2016-04-06', basic: 750, higher: 3250, additional: 3810, allowance: 500000 },
+  { from: '2018-04-06', basic: 750, higher: 3250, additional: 3810, allowance: 200000 },
+  { from: '2022-04-06', basic: 875, higher: 3375, additional: 3935, allowance: 200000 },
+  { from: '2023-04-06', basic: 875, higher: 3375, additional: 3935, allowance: 100000 },
+  { from: '2024-04-06', basic: 875, higher: 3375, additional: 3935, allowance: 50000 },
+  {
+    from: '2026-04-06',
+    basic: 1075,
+    higher: 3575,
+    additional: 3935,
+    allowance: 50000,
+    note: 'Ordinary and upper rates up 2 points (Budget 2025)',
+    source: 'https://www.gov.uk/tax-on-dividends/how-dividends-are-taxed',
+  },
+];
+
+// Income tax thresholds (total income), for explanatory notes. Personal allowance is withdrawn
+// at £1 for every £2 of adjusted net income over £100,000, so it has gone by £125,140.
+export const INCOME_TAX_BANDS = [
+  { from: '2021-04-06', personalAllowance: 1257000, higherFrom: 5027000, taperFrom: 10000000, additionalFrom: 12514000 },
+];
+
 // Bed and breakfasting thresholds (CTA 2010 s464C).
 export const BNB = {
   windowDays: 30,

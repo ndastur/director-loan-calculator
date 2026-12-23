@@ -26,7 +26,8 @@ npm run build    # static site in dist/
 src/engine/   pure calculation code, no DOM
   dates.js    whole-day dates, CT due date, tax years
   periods.js  12-month accounting periods from the year end day and month
-  rates.js    s455, official rate, Class 1A, thresholds (edit here after a Budget)
+  rates.js    s455, official rate, Class 1A, dividend tax, thresholds (edit here after a Budget)
+  divtax.js   dividend tax estimate at each rate
   engine.js   lots, B&B matching, allocation, s455/s458
   bik.js      beneficial loan, average and precise methods
 src/import/   bulk import: .xlsx reader (no dependencies), Xero Account Transactions parser,

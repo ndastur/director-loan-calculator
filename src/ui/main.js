@@ -1,5 +1,6 @@
 import '../style.css';
 import { computeDirector, TYPES, STRATEGIES } from '../engine/engine.js';
+import { dividendTaxEstimate } from '../engine/divtax.js';
 import { formatPence, toPence, formatBp } from '../engine/money.js';
 import { formatDay, todayIso, toDay, daysInMonth, taxYearOf, taxYearLabel } from '../engine/dates.js';
 import { S455_RATES, ORI_RATES, CLASS_1A_RATES } from '../engine/rates.js';
@@ -20,6 +21,7 @@ const app = document.getElementById('app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const money = (p) => formatPence(p);
 const day = (d) => formatDay(d);
+const pounds = (p) => `£${(p / 100).toLocaleString('en-GB')}`; // whole-pound thresholds
 
 function blankDraft() {
   return { type: 'advance', date: formatDay(toDay(todayIso())), amount: '', note: '', arrangements: false, strategy: 'default', planned: false, forYear: '' };
@@ -204,10 +206,49 @@ function results(r, txns, actual) {
 // With planned entries, show the actual position and the position once the plans happen side by
 // side, so every card in a row is on the same basis.
 function summary(r, actual) {
-  if (!actual) return actualCards(r) + deadlines(r, 'Deadlines');
+  if (!actual) return actualCards(r) + split(deadlines(r, 'Deadlines'), dividendTax(r));
   return `<h2 class="cards-title">Actual entries</h2>${actualCards(actual)}
     <h2 class="cards-title">With planned entries</h2>${plannedCards(r, actual)}
-    ${deadlines(r, 'Deadlines with planned entries')}`;
+    ${split(deadlines(r, 'Deadlines with planned entries'), dividendTax(r))}`;
+}
+
+// Side by side when both are present; either one alone takes the full width.
+function split(...parts) {
+  const html = parts.filter(Boolean);
+  return html.length ? `<div class="split">${html.join('')}</div>` : '';
+}
+
+// Dividend tax for the current and later tax years, at each rate: the director's other income
+// decides which applies, and the calculator does not know it.
+function dividendTax(r) {
+  const current = taxYearOf(r.asAt);
+  const planned = new Map();
+  for (const t of r.ledger) {
+    if (t.planned && (t.type === 'dividend' || t.type === 'writeoff')) {
+      const y = taxYearOf(t.day);
+      planned.set(y, (planned.get(y) || 0) + t.amount);
+    }
+  }
+  const years = r.bik.filter((y) => y.year >= current && (y.dividends || y.writeoffs));
+  if (!years.length) return '';
+  const blocks = years.map((y) => {
+    const e = dividendTaxEstimate(y.dividends + y.writeoffs, y.year);
+    const p = planned.get(y.year) || 0;
+    const what = [
+      `${money(y.dividends)} dividends credited`,
+      y.writeoffs ? `${money(y.writeoffs)} written off (taxed as a dividend)` : '',
+    ].filter(Boolean).join(' and ');
+    return `<div class="divtax">
+      <h3>${taxYearLabel(y.year)}${y.year === current ? ' (this tax year)' : ''}</h3>
+      <p class="hint">${what}${p ? (p === e.amount ? ', all planned' : `, including ${money(p)} planned`) : ''}. Less the ${pounds(e.allowance)} dividend allowance.</p>
+      <table><tbody>${e.bands.map((b) => `<tr><td>${b.label}</td><td class="n">${formatBp(b.bp)}</td><td class="n"><b>${money(b.tax)}</b></td></tr>`).join('')}</tbody></table>
+    </div>`;
+  }).join('');
+  const t = dividendTaxEstimate(0, current).thresholds;
+  return `<section class="card"><h2>Personal tax on these dividends</h2>${blocks}
+    <p class="hint">Which rate applies depends on the director's total income for the year, including salary and other income, which this calculator does not know. Basic rate applies up to ${pounds(t.higherFrom)} of total income, higher rate up to ${pounds(t.additionalFrom)}, and additional rate above that. Only dividends credited to this loan account are counted, and the allowance is assumed not to be used elsewhere.</p>
+    <p class="hint warn-note">Between ${pounds(t.taperFrom)} and ${pounds(t.additionalFrom)} of income, the ${pounds(t.personalAllowance)} personal allowance is withdrawn at £1 for every £2 over ${pounds(t.taperFrom)}, so dividends in that range are taxed at over 50% in effect.</p>
+  </section>`;
 }
 
 const totalS455 = (r) => r.periods.reduce((a, p) => a + p.tax, 0);

@@ -108,3 +108,12 @@ test('interest paid after 5 April without a year counts for the year paid in', (
   assert.equal(year(r, 2026).cashAverage, 45000);
   assert.equal(year(r, 2027).interestPaid, 45000);
 });
+
+test('dividend tax estimate 2026/27: £500 allowance, then 10.75%, 35.75%, 39.35%', async () => {
+  const { dividendTaxEstimate } = await import('../src/engine/divtax.js');
+  const e = dividendTaxEstimate(2000000, 2026);
+  assert.equal(e.taxable, 1950000);
+  assert.deepEqual(e.bands.map((b) => b.tax), [209625, 697125, 767325]);
+  assert.equal(dividendTaxEstimate(40000, 2026).taxable, 0);
+  assert.equal(dividendTaxEstimate(2000000, 2025).bands[0].tax, Math.round(1950000 * 0.0875));
+});
