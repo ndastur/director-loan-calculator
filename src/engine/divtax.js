@@ -4,10 +4,11 @@ import { taxYearBounds } from './dates.js';
 import { DIVIDEND_TAX, INCOME_TAX_BANDS, rateAt } from './rates.js';
 import { applyBp } from './money.js';
 
-export function dividendTaxEstimate(pence, taxYear) {
+// useAllowance false gives the marginal cost of an extra dividend on top of others already paid.
+export function dividendTaxEstimate(pence, taxYear, { useAllowance = true } = {}) {
   const { start } = taxYearBounds(taxYear);
   const r = rateAt(DIVIDEND_TAX, start);
-  const allowance = Math.min(pence, r.allowance);
+  const allowance = useAllowance ? Math.min(pence, r.allowance) : 0;
   const taxable = pence - allowance;
   return {
     amount: pence,

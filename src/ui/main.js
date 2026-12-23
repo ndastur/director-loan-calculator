@@ -283,9 +283,19 @@ function plannedCards(r, actual) {
     </section>`;
 }
 
+// Each deadline with the personal tax cost of clearing it by a dividend instead, at each rate.
+// The dividend is taken to fall in the tax year of the last day, and on top of the allowance.
 function deadlines(r, title) {
   const s = r.summary;
-  return s.actions.length > 1 ? `<section class="card"><h2>${title}</h2><ul class="plain">${s.actions.map((a) => `<li>Repay <b>${money(a.amount)}</b> by <b>${day(a.lastDay)}</b> to avoid ${money(a.tax)} s455</li>`).join('')}</ul></section>` : '';
+  if (!s.actions.length) return '';
+  const items = s.actions.map((a) => {
+    const e = dividendTaxEstimate(a.amount, taxYearOf(a.lastDay), { useAllowance: false });
+    const [basic, higher, additional] = e.bands.map((b) => money(b.tax));
+    return `<li>Repay <b>${money(a.amount)}</b> by <b>${day(a.lastDay)}</b> to avoid ${money(a.tax)} s455
+      <br><small>Clearing it with a dividend costs ${basic} / ${higher} / ${additional} in personal tax (basic / higher / additional rate)</small></li>`;
+  }).join('');
+  return `<section class="card"><h2>${title}</h2><ul class="plain deadlines">${items}</ul>
+    <p class="hint">s455 is repaid as s458 relief once the loan is cleared, 9 months and 1 day after the end of the accounting period it is cleared in. Dividend tax is not repaid. Dividend tax shown assumes the allowance is already used.</p></section>`;
 }
 
 function actualCards(r) {

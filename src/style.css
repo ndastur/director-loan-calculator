@@ -156,3 +156,4 @@ dialog.mid { max-width: 600px; width: 92vw; }
 .divtax table { width: auto; min-width: 260px; }
 .divtax td { padding: 3px 12px 3px 0; border: 0; }
 .warn-note { color: var(--warn); }
+.deadlines li { margin-bottom: 8px; }

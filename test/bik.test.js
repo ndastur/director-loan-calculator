@@ -117,3 +117,9 @@ test('dividend tax estimate 2026/27: £500 allowance, then 10.75%, 35.75%, 39.35
   assert.equal(dividendTaxEstimate(40000, 2026).taxable, 0);
   assert.equal(dividendTaxEstimate(2000000, 2025).bands[0].tax, Math.round(1950000 * 0.0875));
 });
+
+test('dividend cost of clearing a loan: no allowance, marginal rates', async () => {
+  const { dividendTaxEstimate } = await import('../src/engine/divtax.js');
+  const e = dividendTaxEstimate(150000, 2026, { useAllowance: false });
+  assert.deepEqual(e.bands.map((b) => b.tax), [16125, 53625, 59025]);
+});
