@@ -200,7 +200,7 @@ function results(r, txns, actual) {
   if (!txns.length) {
     return `<div class="card"><p class="empty">No transactions yet for this director.</p></div>${rates()}`;
   }
-  return [summary(r, actual), warnings(r), periodsTable(r), reliefTable(r), bikTable(r), ledger(r, txns.filter((t) => t.planned).length), rates()].join('');
+  return [summary(r, actual), warnings(r), periodsTable(r), reliefTable(r), bikTable(r), dividendsByYear(r), ledger(r, txns.filter((t) => t.planned).length), rates()].join('');
 }
 
 // With planned entries, show the actual position and the position once the plans happen side by
@@ -388,6 +388,50 @@ function benefitStatus(y) {
   if (!y.beneficial) return 'No';
   if (y.coveredByInterest) return '<span class="pill">Covered by interest</span>';
   return '<span class="pill charged">Over £10,000</span>';
+}
+
+// Dividends credited to the loan account, by tax year: the current year and the four before it,
+// plus any later year with planned dividends. Collapsed by default.
+const DIVIDEND_YEARS_BACK = 4;
+
+function dividendsByYear(r) {
+  const current = taxYearOf(r.asAt);
+  const byYear = new Map();
+  for (const t of r.ledger) {
+    if (t.type !== 'dividend') continue;
+    const y = taxYearOf(t.day);
+    if (!byYear.has(y)) byYear.set(y, []);
+    byYear.get(y).push(t);
+  }
+  const last = Math.max(current, ...byYear.keys());
+  const years = [];
+  for (let y = last; y >= current - DIVIDEND_YEARS_BACK; y--) years.push(y);
+  const all = years.flatMap((y) => byYear.get(y) || []);
+  if (!all.length) return '';
+  const total = all.reduce((a, t) => a + t.amount, 0);
+
+  const blocks = years.map((y) => {
+    const list = byYear.get(y) || [];
+    const sum = list.reduce((a, t) => a + t.amount, 0);
+    const planned = list.filter((t) => t.planned).reduce((a, t) => a + t.amount, 0);
+    const label = `${taxYearLabel(y)}${y === current ? ' (this tax year)' : y > current ? ' (future)' : ''}`;
+    if (!list.length) return `<tr class="year"><td colspan="3"><b>${label}</b></td><td class="n">${money(0)}</td></tr>`;
+    const e = dividendTaxEstimate(sum, y);
+    const rows = list.map((t) => `<tr class="${t.planned ? 'planned' : ''}">
+      <td>${day(t.day)}</td>
+      <td>${t.planned ? '<span class="pill open">Planned</span> ' : ''}${esc(t.note)}</td>
+      <td class="n">${money(t.amount)}</td><td></td></tr>`).join('');
+    return `<tr class="year"><td colspan="3"><b>${label}</b> <small>${list.length} ${list.length === 1 ? 'dividend' : 'dividends'}${planned ? `, ${money(planned)} planned` : ''}</small></td><td class="n"><b>${money(sum)}</b></td></tr>
+      ${rows}
+      <tr class="divtax-row"><td colspan="4"><small>Dividend tax after the ${pounds(e.allowance)} allowance: ${e.bands.map((b) => `${b.label.replace(' rate', '')} ${formatBp(b.bp)} ${money(b.tax)}`).join(' · ')}</small></td></tr>`;
+  }).join('');
+
+  return `<details class="card">
+    <summary>Dividends by tax year <small>${money(total)} from ${taxYearLabel(years.at(-1))} to ${taxYearLabel(years[0])}</small></summary>
+    <div class="scroll"><table class="dividends"><thead><tr><th>Date</th><th>Note</th><th class="n">Amount</th><th class="n">Year total</th></tr></thead>
+    <tbody>${blocks}</tbody></table></div>
+    <p class="hint">Dividends credited to this director's loan account only, by the date paid or credited. Dividends paid straight to the director's bank account are not included. The tax shown assumes the allowance is not used by other dividends.</p>
+  </details>`;
 }
 
 function ledger(r, plannedCount = 0) {

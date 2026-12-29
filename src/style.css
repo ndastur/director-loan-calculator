@@ -157,3 +157,6 @@ dialog.mid { max-width: 600px; width: 92vw; }
 .divtax td { padding: 3px 12px 3px 0; border: 0; }
 .warn-note { color: var(--warn); }
 .deadlines li { margin-bottom: 8px; }
+table.dividends tr.year td { border-top: 1px solid var(--line); padding-top: 10px; }
+table.dividends tr.divtax-row td { border: 0; padding-bottom: 8px; }
+details summary small { font-weight: 400; margin-left: 6px; }
