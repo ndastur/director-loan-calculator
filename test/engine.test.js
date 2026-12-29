@@ -168,3 +168,18 @@ test('planned repayment after the s455 due date is flagged', () => {
   const onTime = computeDirector({ company, settings: { asAt: '2026-12-09' }, transactions: [t[0], tx('repayment', '2026-12-20', 30000, { planned: true })] });
   assert.ok(!onTime.warnings.some((w) => w.msg.includes('after their s455 due date')));
 });
+
+test('dividend paid direct: no effect on the account, counted for dividend tax', () => {
+  const company = { yearEndMonth: 3, yearEndDay: 31 };
+  const base = [tx('advance', '2026-05-01', 20000)];
+  const settings = { asAt: '2027-04-05' };
+  const a = computeDirector({ company, settings, transactions: base });
+  const b = computeDirector({ company, settings, transactions: [...base, tx('dividend_direct', '2026-09-01', 15000)] });
+  assert.equal(b.summary.balance, a.summary.balance);
+  assert.deepEqual(b.periods.map((p) => p.tax), a.periods.map((p) => p.tax));
+  const y = b.bik.find((x) => x.year === 2026);
+  assert.equal(y.cashAverage, a.bik.find((x) => x.year === 2026).cashAverage);
+  assert.equal(y.directDividends, 1500000);
+  assert.equal(y.dividends, 0);
+  assert.equal(b.allocations.length, a.allocations.length);
+});

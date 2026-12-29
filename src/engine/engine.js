@@ -17,6 +17,8 @@ export const TYPES = {
   repayment: { label: 'Repayment by director', sign: -1, bnb: true },
   expenses: { label: 'Expenses or other credit', sign: -1, bnb: true },
   dividend: { label: 'Dividend credited', sign: -1 },
+  // Paid straight to the director: no effect on the account, kept for the dividend tax figures.
+  dividend_direct: { label: 'Dividend paid direct (not via loan account)', sign: 0 },
   salary: { label: 'Salary or bonus credited', sign: -1 },
   writeoff: { label: 'Loan written off', sign: -1 },
   interest_paid: { label: 'Interest paid to company', sign: 0 },

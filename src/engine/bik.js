@@ -21,6 +21,7 @@ export function computeBik(txns, fromYear, toYear) {
   const delta = new Map();
   const interest = new Map();
   const dividends = new Map();
+  const directDividends = new Map();
   const salary = new Map();
   const writeoffs = new Map();
   const late = [];
@@ -37,6 +38,7 @@ export function computeBik(txns, fromYear, toYear) {
       if (forYear < y) late.push({ day: t.day, amount: t.amount, forYear });
     }
     if (t.type === 'dividend') add(dividends, y, t.amount);
+    if (t.type === 'dividend_direct') add(directDividends, y, t.amount);
     if (t.type === 'salary') add(salary, y, t.amount);
     if (t.type === 'writeoff') add(writeoffs, y, t.amount);
   }
@@ -140,6 +142,7 @@ export function computeBik(txns, fromYear, toYear) {
       class1ABp: c1aBp,
       class1A: applyBp(cashAverage, c1aBp),
       dividends: dividends.get(y) || 0,
+      directDividends: directDividends.get(y) || 0,
       salary: salary.get(y) || 0,
       writeoffs: wo,
       notes,

@@ -190,6 +190,7 @@ function hintFor(type) {
     expenses: 'Company costs the director paid personally, home office rent, trivial benefits or other amounts credited to the account.',
     brought_forward: 'Credit balance carried in from before your first entry.',
     dividend: 'Dividend credited to the account. Use the date it was paid or credited. Outside the bed and breakfasting rules.',
+    dividend_direct: 'Dividend paid straight to the director, not through the loan account. No effect on the balance, s455 or benefit in kind; counted in the dividend tax figures.',
     salary: 'Net salary or bonus credited to the account after PAYE. Outside the bed and breakfasting rules.',
     writeoff: 'Loan formally released. Taxed on the director as dividend income; s458 relief for the company.',
     interest_paid: 'Interest actually paid to the company under the loan terms. Reduces the benefit in kind for the tax year it is paid for; no effect on the balance. Interest added to the loan does not count.',
@@ -224,18 +225,19 @@ function dividendTax(r) {
   const current = taxYearOf(r.asAt);
   const planned = new Map();
   for (const t of r.ledger) {
-    if (t.planned && (t.type === 'dividend' || t.type === 'writeoff')) {
+    if (t.planned && (t.type === 'dividend' || t.type === 'dividend_direct' || t.type === 'writeoff')) {
       const y = taxYearOf(t.day);
       planned.set(y, (planned.get(y) || 0) + t.amount);
     }
   }
-  const years = r.bik.filter((y) => y.year >= current && (y.dividends || y.writeoffs));
+  const years = r.bik.filter((y) => y.year >= current && (y.dividends || y.directDividends || y.writeoffs));
   if (!years.length) return '';
   const blocks = years.map((y) => {
-    const e = dividendTaxEstimate(y.dividends + y.writeoffs, y.year);
+    const e = dividendTaxEstimate(y.dividends + y.directDividends + y.writeoffs, y.year);
     const p = planned.get(y.year) || 0;
     const what = [
-      `${money(y.dividends)} dividends credited`,
+      y.dividends ? `${money(y.dividends)} dividends credited to the loan account` : '',
+      y.directDividends ? `${money(y.directDividends)} paid direct` : '',
       y.writeoffs ? `${money(y.writeoffs)} written off (taxed as a dividend)` : '',
     ].filter(Boolean).join(' and ');
     return `<div class="divtax">
@@ -246,7 +248,7 @@ function dividendTax(r) {
   }).join('');
   const t = dividendTaxEstimate(0, current).thresholds;
   return `<section class="card"><h2>Personal tax on these dividends</h2>${blocks}
-    <p class="hint">Which rate applies depends on the director's total income for the year, including salary and other income, which this calculator does not know. Basic rate applies up to ${pounds(t.higherFrom)} of total income, higher rate up to ${pounds(t.additionalFrom)}, and additional rate above that. Only dividends credited to this loan account are counted, and the allowance is assumed not to be used elsewhere.</p>
+    <p class="hint">Which rate applies depends on the director's total income for the year, including salary and other income, which this calculator does not know. Basic rate applies up to ${pounds(t.higherFrom)} of total income, higher rate up to ${pounds(t.additionalFrom)}, and additional rate above that. Only dividends recorded here are counted, whether credited to the loan account or paid direct, and the allowance is assumed not to be used elsewhere.</p>
     <p class="hint warn-note">Between ${pounds(t.taperFrom)} and ${pounds(t.additionalFrom)} of income, the ${pounds(t.personalAllowance)} personal allowance is withdrawn at £1 for every £2 over ${pounds(t.taperFrom)}, so dividends in that range are taxed at over 50% in effect.</p>
   </section>`;
 }
@@ -398,7 +400,7 @@ function dividendsByYear(r) {
   const current = taxYearOf(r.asAt);
   const byYear = new Map();
   for (const t of r.ledger) {
-    if (t.type !== 'dividend') continue;
+    if (t.type !== 'dividend' && t.type !== 'dividend_direct') continue;
     const y = taxYearOf(t.day);
     if (!byYear.has(y)) byYear.set(y, []);
     byYear.get(y).push(t);
@@ -419,7 +421,7 @@ function dividendsByYear(r) {
     const e = dividendTaxEstimate(sum, y);
     const rows = list.map((t) => `<tr class="${t.planned ? 'planned' : ''}">
       <td>${day(t.day)}</td>
-      <td>${t.planned ? '<span class="pill open">Planned</span> ' : ''}${esc(t.note)}</td>
+      <td>${t.planned ? '<span class="pill open">Planned</span> ' : ''}${t.type === 'dividend_direct' ? '<span class="pill window">Paid direct</span> ' : ''}${esc(t.note)}</td>
       <td class="n">${money(t.amount)}</td><td></td></tr>`).join('');
     return `<tr class="year"><td colspan="3"><b>${label}</b> <small>${list.length} ${list.length === 1 ? 'dividend' : 'dividends'}${planned ? `, ${money(planned)} planned` : ''}</small></td><td class="n"><b>${money(sum)}</b></td></tr>
       ${rows}
@@ -430,7 +432,7 @@ function dividendsByYear(r) {
     <summary>Dividends by tax year <small>${money(total)} from ${taxYearLabel(years.at(-1))} to ${taxYearLabel(years[0])}</small></summary>
     <div class="scroll"><table class="dividends"><thead><tr><th>Date</th><th>Note</th><th class="n">Amount</th><th class="n">Year total</th></tr></thead>
     <tbody>${blocks}</tbody></table></div>
-    <p class="hint">Dividends credited to this director's loan account only, by the date paid or credited. Dividends paid straight to the director's bank account are not included. The tax shown assumes the allowance is not used by other dividends.</p>
+    <p class="hint">Dividends credited to the loan account, and dividends paid direct where recorded as "Dividend paid direct", by the date paid or credited. Dividends paid direct do not affect the loan account. The tax shown assumes the allowance is not used by other dividends.</p>
   </details>`;
 }
 
